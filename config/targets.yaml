@@ -1,0 +1,29 @@
+#Inventaire des cibles surveillées
+targets:
+  #Sonde TCP bas niveau
+  - name: cloudflare-dns
+    type: tcp
+    host: 1.1.1.1
+    port: 53
+    timeout_seconds: 2.0
+    max_latency_ms: 80.0
+    expected_up: true
+
+  #Sonde API REST -- Vérification du statut et du contenu de la réponse
+  - name: github-status-api
+    type: http
+    url: https://www.githubstatus.com/api/v2/status.json
+    method: get
+    expected_status: 200
+    expected_body_contains: "All Systems Operational"
+    timeout_seconds: 4.0
+    max_latency_ms: 500.0
+    expected_up: true
+
+  #Sonde équipement rx --états d'interfaces attendus--
+  - name: core-router-sim
+    type: device
+    host: 192.168.1.1
+    expected_interfaces:
+      GigabitEthernet1: up
+      GigabitEthernet2: up
