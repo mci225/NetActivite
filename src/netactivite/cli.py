@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Sequence
 
 import yaml
+from dotenv import load_dotenv
 
 from .alerts import AlertEngine, AlertEvent, AlertJournal
 from .config import ConfigError, TargetConfig, load_targets
@@ -21,6 +22,8 @@ from .storage import PostgresStore, StorageError
 # Ces chemins sont ancrés à la racine du dépôt, même si le lancement vient d'IDE.
 DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "config" / "targets.yaml"
 DEFAULT_ALERT_JOURNAL = Path(__file__).resolve().parents[2] / "logs" / "alerts.jsonl"
+# Utiliser un chemin fixe au dépôt garantit le même `.env` depuis le terminal ou l'IDE.
+DEFAULT_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
 def _positive_seconds(value: str) -> float:
@@ -104,6 +107,10 @@ def _run_cycle(
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Sonde périodiquement les cibles et archive les mesures dans PostgreSQL."""
+    # Charger les paramètres locaux avant l'accès à PostgreSQL et la lecture de la communauté SNMP.
+    # override=False conserve la priorité des variables explicitement fournies par le processus.
+    load_dotenv(dotenv_path=DEFAULT_ENV_FILE, override=False)
+
     parser = argparse.ArgumentParser(
         prog="netactivite",
         description="Vérifie la disponibilité et la latence des cibles réseau.",

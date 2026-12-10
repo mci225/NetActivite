@@ -11,6 +11,7 @@ dependencies = [
     "PyYAML>=6.0",
     "psycopg[binary]>=3.2,<4",
     "pysnmp>=7.1,<8", # Client asyncio utilisé pour lire les colonnes IF-MIB en SNMP v2c.
+    "python-dotenv>=1.0,<2", # Charge le fichier .env local sans exposer ses valeurs.
 ]
 
 [project.scripts]

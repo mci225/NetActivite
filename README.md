@@ -18,20 +18,19 @@ les tables et index de mesures/alertes s'ils n'existent pas et ajoute la colonne
 JSONB des interfaces aux bases déjà créées. Le compte configuré doit donc pouvoir
 créer ces objets et modifier la table des mesures. Les identifiants viennent des
 variables `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` et `PGPASSWORD` (exemple dans
-`.env.example`) ou de `NETACTIVITE_DATABASE_URL`. Le programme ne charge pas
-automatiquement `.env` : dans un terminal zsh, tu peux charger un fichier local ainsi :
+`.env.example`) ou de `NETACTIVITE_DATABASE_URL`. Le programme charge
+`.env` automatiquement depuis la racine du projet au démarrage. Les variables
+déjà exportées dans le processus gardent la priorité. Copie le modèle puis ajoute
+tes paramètres locaux :
 
 ```bash
 cp .env.example .env
-# Modifie ensuite .env avec les paramètres de ta base.
-set -a
-source .env
-set +a
+# Modifie ensuite .env avec les paramètres de ta base et de l'équipement SNMP.
 ```
 
-Dans IntelliJ IDEA, configure ces variables dans les variables d'environnement
-de la configuration Python. Les mots de passe restent dans l'environnement et
-ne sont pas écrits dans les journaux.
+Dans IntelliJ IDEA, tu peux aussi définir des variables dans la configuration
+Python; ces valeurs remplacent celles de `.env`. Les mots de passe restent dans
+l'environnement du processus et ne sont pas écrits dans les journaux.
 
 ## Lancement
 
