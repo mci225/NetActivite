@@ -15,6 +15,7 @@ import yaml
 from .alerts import AlertEngine, AlertEvent, AlertJournal
 from .config import ConfigError, TargetConfig, load_targets
 from .probes import ProbeResult, probe_target
+from .storage import PostgresStore, StorageError
 
 
 # Ces chemins sont ancrés à la racine du dépôt, même si le lancement vient d'IDE.
@@ -66,16 +67,22 @@ def _run_cycle(
     targets: list[TargetConfig],
     alert_engine: AlertEngine,
     alert_journal: AlertJournal,
+    postgres_store: PostgresStore,
 ) -> None:
-    """Sonde chaque cible, évalue ses règles et journalise les transitions."""
+    """Sonde les cibles, évalue les règles et persiste le cycle complet."""
     timestamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
     print(f"\n[{timestamp}] Vérification des cibles", flush=True)
+    measurements: list[ProbeResult] = []
+    alert_events: list[AlertEvent] = []
+
     for target in targets:
         result = probe_target(target)
+        measurements.append(result)
         _display_result(result)
 
         # Le moteur renvoie uniquement un nouveau déclenchement ou un rétablissement.
         for event in alert_engine.observe(target, result):
+            alert_events.append(event)
             _display_alert(event)
             try:
                 alert_journal.append(event)
@@ -87,9 +94,12 @@ def _run_cycle(
                     flush=True,
                 )
 
+    # Écrire à la fin du cycle permet d'afficher tous les résultats avant une erreur de base.
+    postgres_store.record_cycle(measurements, alert_events)
+
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Sonde périodiquement les cibles de l'inventaire configuré."""
+    """Sonde périodiquement les cibles et archive les mesures dans PostgreSQL."""
     parser = argparse.ArgumentParser(
         prog="netactivite",
         description="Vérifie la disponibilité et la latence des cibles réseau.",
@@ -135,18 +145,39 @@ def main(argv: Sequence[str] | None = None) -> int:
     alert_engine = AlertEngine()
     alert_journal = AlertJournal(args.alerts_file)
     print(f"Journal des alertes : {alert_journal.path}")
+
+    # La supervision démarre uniquement si PostgreSQL est accessible et son schéma prêt.
+    postgres_store: PostgresStore | None = None
+    try:
+        postgres_store = PostgresStore.connect_from_environment()
+        postgres_store.ensure_schema()
+    except StorageError as exc:
+        if postgres_store is not None:
+            postgres_store.close()
+        print(f"Erreur PostgreSQL : {exc}", file=sys.stderr)
+        return 3
+
+    # L'établissement réussi ci-dessus garantit la présence du magasin pour chaque cycle.
+    assert postgres_store is not None
+    print("PostgreSQL : connecté, schéma prêt")
     try:
         if args.once:
-            _run_cycle(targets, alert_engine, alert_journal)
+            _run_cycle(targets, alert_engine, alert_journal, postgres_store)
             return 0
 
         print(f"Intervalle : {args.interval:g} seconde(s). Ctrl+C pour arrêter.")
         while True:
             cycle_started = time.monotonic()
-            _run_cycle(targets, alert_engine, alert_journal)
+            _run_cycle(targets, alert_engine, alert_journal, postgres_store)
             remaining = args.interval - (time.monotonic() - cycle_started)
             if remaining > 0:
                 time.sleep(remaining)
     except KeyboardInterrupt:
         print("\nSurveillance arrêtée.")
+    except StorageError as exc:
+        print(f"Erreur PostgreSQL : {exc}", file=sys.stderr)
+        return 3
+    finally:
+        # Fermer la connexion également après Ctrl+C ou une erreur d'écriture.
+        postgres_store.close()
     return 0

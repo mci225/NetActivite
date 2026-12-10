@@ -7,7 +7,7 @@ name = "netactivite"
 version = "0.1.0"
 description = "Surveillance réseau et télémétrie en temps réel"
 requires-python = ">=3.10"
-dependencies = ["PyYAML>=6.0"]
+dependencies = ["PyYAML>=6.0", "psycopg[binary]>=3.2,<4"]
 
 [project.scripts]
 netactivite = "netactivite.cli:main"

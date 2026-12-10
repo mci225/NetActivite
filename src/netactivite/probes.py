@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import socket
 from dataclasses import dataclass
+from http.client import HTTPException
 from time import perf_counter
 from typing import BinaryIO, Literal
 from urllib.error import HTTPError, URLError
@@ -29,7 +30,9 @@ class ProbeResult:
     body_matches_expected: bool | None = None  # None si aucun texte attendu n'a été configuré.
 
 
-def _failure_detail(error: OSError | URLError | ValueError | OverflowError) -> str:
+def _failure_detail(
+    error: HTTPException | OSError | URLError | ValueError | OverflowError,
+) -> str:
     """Traduit les erreurs réseau courantes en message affichable."""
     reason = error.reason if isinstance(error, URLError) else error
     if isinstance(reason, (TimeoutError, socket.timeout)):
@@ -108,7 +111,8 @@ def _probe_http(target: TargetConfig) -> ProbeResult:
                     response,
                     target.expected_body_contains,
                 )
-    except (OSError, URLError, ValueError, OverflowError) as exc:
+    except (HTTPException, OSError, URLError, ValueError, OverflowError) as exc:
+        # Les erreurs de transport et de protocole deviennent un résultat local à cette cible.
         return ProbeResult(
             target_name=target.name,
             target_type=target.type,
