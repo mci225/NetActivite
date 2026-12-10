@@ -58,6 +58,8 @@ cover/
 
 # Django stuff:
 *.log
+# Le journal JSONL des alertes est un artefact local d'exécution.
+/logs/
 local_settings.py
 db.sqlite3
 db.sqlite3-journal

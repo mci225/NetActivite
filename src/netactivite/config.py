@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ class TargetConfig:
     expected_body_contains: str | None = None
     timeout_seconds: float = 3.0
     max_latency_ms: float = 250.0
+    latency_consecutive_checks: int = 3  # Nombre de dépassements avant l'alerte de latence.
     expected_interfaces: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -40,11 +42,23 @@ class TargetConfig:
                 f"Cible '{self.name}': type '{self.type}' invalide (attendu: {sorted(valid_types)})."
             )
 
-        if self.timeout_seconds <= 0:
-            raise ConfigError(f"Cible '{self.name}': 'timeout_seconds' doit être > 0.")
+        # Les durées doivent être finies pour éviter les timeouts infinis/NaN.
+        if not math.isfinite(self.timeout_seconds) or self.timeout_seconds <= 0:
+            raise ConfigError(
+                f"Cible '{self.name}': 'timeout_seconds' doit être fini et > 0."
+            )
 
-        if self.max_latency_ms <= 0:
-            raise ConfigError(f"Cible '{self.name}': 'max_latency_ms' doit être > 0.")
+        # Un seuil de latence infini ou NaN rendrait la règle inutilisable.
+        if not math.isfinite(self.max_latency_ms) or self.max_latency_ms <= 0:
+            raise ConfigError(
+                f"Cible '{self.name}': 'max_latency_ms' doit être fini et > 0."
+            )
+
+        # La latence ne déclenche une alerte qu'après ce nombre de cycles successifs.
+        if self.latency_consecutive_checks < 1:
+            raise ConfigError(
+                f"Cible '{self.name}': 'latency_consecutive_checks' doit être >= 1."
+            )
 
         if self.type == "tcp":
             if not self.host or self.port is None:
@@ -57,6 +71,17 @@ class TargetConfig:
                 raise ConfigError(f"Cible HTTP/API '{self.name}': 'url' est obligatoire.")
             if self.method.upper() not in {"GET", "HEAD", "POST"}:
                 raise ConfigError(f"Cible HTTP/API '{self.name}': méthode '{self.method}' non supportée.")
+            if not (100 <= self.expected_status <= 599):
+                raise ConfigError(
+                    f"Cible HTTP/API '{self.name}': 'expected_status' doit être entre 100 et 599."
+                )
+            if self.expected_body_contains is not None and (
+                not isinstance(self.expected_body_contains, str)
+                or not self.expected_body_contains
+            ):
+                raise ConfigError(
+                    f"Cible HTTP/API '{self.name}': 'expected_body_contains' doit être une chaîne non vide."
+                )
 
         elif self.type == "device":
             if not self.host:
@@ -84,18 +109,38 @@ def load_targets(config_path: str | Path = "config/targets.yaml") -> list[Target
         if not isinstance(entry, dict):
             raise ConfigError("Chaque élément de 'targets' doit être un dictionnaire.")
 
+        target_name = str(entry.get("name", ""))
+        expected_up = entry.get("expected_up", True)
+        # Un booléen YAML explicite évite que la chaîne "false" soit lue comme vraie.
+        if not isinstance(expected_up, bool):
+            raise ConfigError(f"Cible '{target_name}': 'expected_up' doit être true ou false.")
+
+        try:
+            # Convertir ici permet de remonter une erreur YAML lisible au lieu d'une trace Python.
+            port_value = entry.get("port")
+            port = int(port_value) if port_value is not None else None
+            expected_status = int(entry.get("expected_status", 200))
+            timeout_seconds = float(entry.get("timeout_seconds", 3.0))
+            max_latency_ms = float(entry.get("max_latency_ms", 250.0))
+            latency_consecutive_checks = int(entry.get("latency_consecutive_checks", 3))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ConfigError(
+                f"Cible '{target_name}': valeur numérique invalide dans la configuration."
+            ) from exc
+
         target = TargetConfig(
-            name=str(entry.get("name", "")),
+            name=target_name,
             type=str(entry.get("type", "")),
             host=entry.get("host"),
-            port=entry.get("port"),
+            port=port,
             url=entry.get("url"),
             method=str(entry.get("method", "GET")).upper(),
-            expected_up=bool(entry.get("expected_up", True)),
-            expected_status=int(entry.get("expected_status", 200)),
+            expected_up=expected_up,
+            expected_status=expected_status,
             expected_body_contains=entry.get("expected_body_contains"),
-            timeout_seconds=float(entry.get("timeout_seconds", 3.0)),
-            max_latency_ms=float(entry.get("max_latency_ms", 250.0)),
+            timeout_seconds=timeout_seconds,
+            max_latency_ms=max_latency_ms,
+            latency_consecutive_checks=latency_consecutive_checks,
             expected_interfaces=dict(entry.get("expected_interfaces") or {}),
         )
 

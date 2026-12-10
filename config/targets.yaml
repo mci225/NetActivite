@@ -7,6 +7,8 @@ targets:
     port: 53
     timeout_seconds: 2.0
     max_latency_ms: 80.0
+    # L'alerte de latence part après trois dépassements consécutifs.
+    latency_consecutive_checks: 3
     expected_up: true
 
   #Sonde API REST -- Vérification du statut et du contenu de la réponse
@@ -18,6 +20,8 @@ targets:
     expected_body_contains: "All Systems Operational"
     timeout_seconds: 4.0
     max_latency_ms: 500.0
+    # La même règle de trois cycles s'applique à cette sonde HTTP.
+    latency_consecutive_checks: 3
     expected_up: true
 
   #Sonde équipement rx --états d'interfaces attendus--

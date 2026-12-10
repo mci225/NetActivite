@@ -3,31 +3,96 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
+import time
+from datetime import datetime
 from pathlib import Path
 from typing import Sequence
 
 import yaml
 
+from .alerts import AlertEngine, AlertEvent, AlertJournal
 from .config import ConfigError, TargetConfig, load_targets
+from .probes import ProbeResult, probe_target
 
 
+# Ces chemins sont ancrés à la racine du dépôt, même si le lancement vient d'IDE.
 DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "config" / "targets.yaml"
+DEFAULT_ALERT_JOURNAL = Path(__file__).resolve().parents[2] / "logs" / "alerts.jsonl"
 
 
-def _target_address(target: TargetConfig) -> str:
-    if target.type == "tcp":
-        return f"{target.host}:{target.port}"
-    if target.type == "http":
-        return target.url or "URL absente"
-    return target.host or "hôte absent"
+def _positive_seconds(value: str) -> float:
+    """Valide un intervalle positif et fini pour l'option de la CLI."""
+    try:
+        seconds = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("indiquer un nombre de secondes") from exc
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError("la durée doit être un nombre fini supérieur à zéro")
+    return seconds
+
+
+def _display_result(result: ProbeResult) -> None:
+    """Affiche l'état et les détails d'une sonde sans afficher de corps HTTP."""
+    labels = {
+        "up": "DISPONIBLE",
+        "down": "INDISPONIBLE",
+        "unsupported": "NON PRIS EN CHARGE",
+    }
+    parts = [
+        result.target_name,
+        f"[{result.target_type.upper()}]",
+        labels[result.status],
+    ]
+    if result.latency_ms is not None:
+        parts.append(f"{result.latency_ms:.1f} ms")
+    if result.detail:
+        parts.append(result.detail)
+    print("  " + " — ".join(parts), flush=True)
+
+
+def _display_alert(event: AlertEvent) -> None:
+    """Affiche une alerte nouvelle ou son rétablissement dans la console."""
+    label = "ALERTE" if event.transition == "triggered" else "RÉTABLI"
+    print(
+        f"  [{label}] {event.target_name} ({event.rule}) — {event.message} "
+        f"Attendu : {event.expected} ; observé : {event.actual}",
+        flush=True,
+    )
+
+
+def _run_cycle(
+    targets: list[TargetConfig],
+    alert_engine: AlertEngine,
+    alert_journal: AlertJournal,
+) -> None:
+    """Sonde chaque cible, évalue ses règles et journalise les transitions."""
+    timestamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
+    print(f"\n[{timestamp}] Vérification des cibles", flush=True)
+    for target in targets:
+        result = probe_target(target)
+        _display_result(result)
+
+        # Le moteur renvoie uniquement un nouveau déclenchement ou un rétablissement.
+        for event in alert_engine.observe(target, result):
+            _display_alert(event)
+            try:
+                alert_journal.append(event)
+            except OSError as exc:
+                # Une panne d'écriture ne doit pas interrompre la surveillance réseau.
+                print(
+                    f"Erreur d'écriture du journal {alert_journal.path} : {exc}",
+                    file=sys.stderr,
+                    flush=True,
+                )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Charge et affiche l'inventaire configuré."""
+    """Sonde périodiquement les cibles de l'inventaire configuré."""
     parser = argparse.ArgumentParser(
         prog="netactivite",
-        description="Charge et valide l'inventaire des cibles réseau.",
+        description="Vérifie la disponibilité et la latence des cibles réseau.",
     )
     parser.add_argument(
         "--config",
@@ -35,6 +100,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=Path,
         default=DEFAULT_CONFIG,
         help=f"fichier YAML des cibles (défaut : {DEFAULT_CONFIG})",
+    )
+    parser.add_argument(
+        "--interval",
+        "-i",
+        type=_positive_seconds,
+        default=30.0,
+        metavar="SECONDES",
+        help="durée entre deux cycles (défaut : 30 secondes)",
+    )
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="effectuer un seul cycle puis quitter",
+    )
+    parser.add_argument(
+        "--alerts-file",
+        type=Path,
+        default=DEFAULT_ALERT_JOURNAL,
+        metavar="FICHIER",
+        help=f"journal JSONL des alertes (défaut : {DEFAULT_ALERT_JOURNAL})",
     )
     args = parser.parse_args(argv)
 
@@ -44,14 +129,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Erreur de configuration : {exc}", file=sys.stderr)
         return 2
 
-    print("NetActivite — inventaire chargé")
+    print("NetActivite — surveillance réseau")
     print(f"Configuration : {args.config}")
     print(f"Cibles configurées : {len(targets)}")
-    for target in targets:
-        print(f"  • {target.name} [{target.type.upper()}] — {_target_address(target)}")
+    alert_engine = AlertEngine()
+    alert_journal = AlertJournal(args.alerts_file)
+    print(f"Journal des alertes : {alert_journal.path}")
+    try:
+        if args.once:
+            _run_cycle(targets, alert_engine, alert_journal)
+            return 0
 
-    print(
-        "\nLe point d'entrée valide et affiche l'inventaire. "
-        "Les sondes réseau et la collecte PostgreSQL restent à implémenter."
-    )
+        print(f"Intervalle : {args.interval:g} seconde(s). Ctrl+C pour arrêter.")
+        while True:
+            cycle_started = time.monotonic()
+            _run_cycle(targets, alert_engine, alert_journal)
+            remaining = args.interval - (time.monotonic() - cycle_started)
+            if remaining > 0:
+                time.sleep(remaining)
+    except KeyboardInterrupt:
+        print("\nSurveillance arrêtée.")
     return 0
