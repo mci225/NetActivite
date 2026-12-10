@@ -24,10 +24,13 @@ targets:
     latency_consecutive_checks: 3
     expected_up: true
 
-  #Sonde équipement rx --états d'interfaces attendus--
+  #Sonde d'équipement réseau en SNMP v2c; le secret vient de l'environnement.
   - name: core-router-sim
     type: device
     host: 192.168.1.1
+    # Port UDP standard de l'agent SNMP; le délai général de la cible s'applique aussi à cette sonde.
+    snmp_port: 161
+    # Ces noms doivent correspondre aux valeurs ifName retournées par l'équipement.
     expected_interfaces:
       GigabitEthernet1: up
       GigabitEthernet2: up

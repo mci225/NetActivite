@@ -55,8 +55,13 @@ class AlertEngine:
             self._evaluate_availability(target, result, violations)
             self._evaluate_latency(target, result, violations)
             self._evaluate_http(target, result, violations)
+            self._evaluate_interfaces(target, result, violations)
         else:
             self._latency_streaks[target.name] = 0
+
+        # Une lecture SNMP échouée ne permet pas de confirmer le rétablissement d'une interface.
+        if target.type == "device" and result.status != "up":
+            self._preserve_interface_violations(target.name, violations)
 
         return self._transition_events(target.name, violations)
 
@@ -129,6 +134,43 @@ class AlertEngine:
                 expected="sous-chaîne configurée présente",
                 actual="sous-chaîne absente",
             )
+
+    def _evaluate_interfaces(
+        self,
+        target: TargetConfig,
+        result: ProbeResult,
+        violations: dict[str, _Violation],
+    ) -> None:
+        """Compare les états SNMP reçus aux états attendus par interface."""
+        # Ne comparer que les équipements joignables; l'échec SNMP laisse l'état d'interface inconnu.
+        if target.type != "device" or result.status != "up":
+            return
+
+        # Chaque interface dispose d'une règle propre pour déclencher et résoudre ses alertes.
+        for interface_name, expected_status in target.expected_interfaces.items():
+            actual_status = result.interface_statuses.get(interface_name)
+            if actual_status == expected_status:
+                continue
+
+            # Une interface attendue mais absente de la table SNMP est une violation explicite.
+            actual_value = actual_status if actual_status is not None else "absente"
+            rule_name = f"interface:{interface_name}"
+            violations[rule_name] = _Violation(
+                message=f"L'état de l'interface {interface_name} ne correspond pas à l'attendu.",
+                expected=expected_status,
+                actual=actual_value,
+            )
+
+    def _preserve_interface_violations(
+        self,
+        target_name: str,
+        violations: dict[str, _Violation],
+    ) -> None:
+        """Conserve les alertes d'interface actives tant qu'une lecture fiable manque."""
+        # Un équipement injoignable ne donne aucune preuve que ses interfaces sont revenues à la normale.
+        for (active_target, rule_name), violation in self._active.items():
+            if active_target == target_name and rule_name.startswith("interface:"):
+                violations[rule_name] = violation
 
     def _transition_events(
         self,

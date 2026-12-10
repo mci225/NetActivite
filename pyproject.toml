@@ -7,7 +7,11 @@ name = "netactivite"
 version = "0.1.0"
 description = "Surveillance réseau et télémétrie en temps réel"
 requires-python = ">=3.10"
-dependencies = ["PyYAML>=6.0", "psycopg[binary]>=3.2,<4"]
+dependencies = [
+    "PyYAML>=6.0",
+    "psycopg[binary]>=3.2,<4",
+    "pysnmp>=7.1,<8", # Client asyncio utilisé pour lire les colonnes IF-MIB en SNMP v2c.
+]
 
 [project.scripts]
 netactivite = "netactivite.cli:main"

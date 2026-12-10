@@ -39,7 +39,7 @@ def _display_result(result: ProbeResult) -> None:
     labels = {
         "up": "DISPONIBLE",
         "down": "INDISPONIBLE",
-        "unsupported": "NON PRIS EN CHARGE",
+        "unsupported": "NON SONDÉE",
     }
     parts = [
         result.target_name,
@@ -51,6 +51,10 @@ def _display_result(result: ProbeResult) -> None:
     if result.detail:
         parts.append(result.detail)
     print("  " + " — ".join(parts), flush=True)
+
+    # Montrer chaque état d'interface relevé pour que les détails restent visibles par équipement.
+    for interface_name, interface_status in sorted(result.interface_statuses.items()):
+        print(f"      interface {interface_name} : {interface_status}", flush=True)
 
 
 def _display_alert(event: AlertEvent) -> None:

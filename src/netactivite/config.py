@@ -3,11 +3,41 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+
+# Les états sont les valeurs standard de ifOperStatus, en écriture lisible YAML.
+_INTERFACE_STATES = {
+    "up": "up",
+    "down": "down",
+    "testing": "testing",
+    "unknown": "unknown",
+    "dormant": "dormant",
+    "notpresent": "not-present",
+    "lowerlayerdown": "lower-layer-down",
+}
+
+
+def _normalize_interface_state(value: Any, target_name: str, interface_name: str) -> str:
+    """Valide et normalise un état d'interface fourni dans le fichier YAML."""
+    # Accepter les variantes usuelles sans tiret, comme lowerLayerDown, simplifie l'inventaire.
+    if not isinstance(value, str):
+        raise ConfigError(
+            f"Cible '{target_name}': l'état attendu pour '{interface_name}' doit être du texte."
+        )
+    normalized_key = re.sub(r"[-_]", "", value.strip().casefold())
+    if normalized_key not in _INTERFACE_STATES:
+        allowed = ", ".join(_INTERFACE_STATES.values())
+        raise ConfigError(
+            f"Cible '{target_name}': état '{value}' invalide pour '{interface_name}' "
+            f"(attendu: {allowed})."
+        )
+    return _INTERFACE_STATES[normalized_key]
 
 
 class ConfigError(ValueError):
@@ -31,6 +61,8 @@ class TargetConfig:
     max_latency_ms: float = 250.0
     latency_consecutive_checks: int = 3  # Nombre de dépassements avant l'alerte de latence.
     expected_interfaces: dict[str, str] = field(default_factory=dict)
+    snmp_port: int = 161  # Port UDP de l'agent SNMP de l'équipement.
+    snmp_community_env: str = "NETACTIVITE_SNMP_COMMUNITY"  # Nom de la variable contenant le secret.
 
     def __post_init__(self) -> None:
         if not self.name.strip():
@@ -86,6 +118,20 @@ class TargetConfig:
         elif self.type == "device":
             if not self.host:
                 raise ConfigError(f"Cible device '{self.name}': 'host' est obligatoire.")
+            if not (1 <= self.snmp_port <= 65535):
+                raise ConfigError(
+                    f"Cible device '{self.name}': 'snmp_port' doit être entre 1 et 65535."
+                )
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", self.snmp_community_env):
+                raise ConfigError(
+                    f"Cible device '{self.name}': 'snmp_community_env' doit être un nom de variable valide."
+                )
+
+        # Les états d'interface n'ont de sens que pour une cible équipée d'une sonde SNMP.
+        if self.type != "device" and self.expected_interfaces:
+            raise ConfigError(
+                f"Cible '{self.name}': 'expected_interfaces' est réservé au type 'device'."
+            )
 
 
 def load_targets(config_path: str | Path = "config/targets.yaml") -> list[TargetConfig]:
@@ -123,10 +169,47 @@ def load_targets(config_path: str | Path = "config/targets.yaml") -> list[Target
             timeout_seconds = float(entry.get("timeout_seconds", 3.0))
             max_latency_ms = float(entry.get("max_latency_ms", 250.0))
             latency_consecutive_checks = int(entry.get("latency_consecutive_checks", 3))
+            # L'agent SNMP écoute en UDP sur le port standard 161 si aucun port n'est précisé.
+            snmp_port = int(entry.get("snmp_port", 161))
         except (TypeError, ValueError, OverflowError) as exc:
             raise ConfigError(
                 f"Cible '{target_name}': valeur numérique invalide dans la configuration."
             ) from exc
+
+        # Rejeter une structure YAML ambiguë avant de construire la configuration de la cible.
+        raw_expected_interfaces = entry.get("expected_interfaces") or {}
+        if not isinstance(raw_expected_interfaces, dict):
+            raise ConfigError(
+                f"Cible '{target_name}': 'expected_interfaces' doit être une table nom/état."
+            )
+
+        # Normaliser les états dès le chargement pour comparer des valeurs cohérentes ensuite.
+        expected_interfaces: dict[str, str] = {}
+        for raw_interface_name, raw_interface_state in raw_expected_interfaces.items():
+            if not isinstance(raw_interface_name, str) or not raw_interface_name.strip():
+                raise ConfigError(
+                    f"Cible '{target_name}': chaque nom d'interface attendu doit être non vide."
+                )
+            interface_name = raw_interface_name.strip()
+            if interface_name in expected_interfaces:
+                raise ConfigError(
+                    f"Cible '{target_name}': nom d'interface répété après normalisation : "
+                    f"'{interface_name}'."
+                )
+            expected_interfaces[interface_name] = _normalize_interface_state(
+                raw_interface_state,
+                target_name,
+                interface_name,
+            )
+
+        # Garder le nom de variable configurable sans jamais mettre la communauté dans le YAML.
+        snmp_community_env = entry.get(
+            "snmp_community_env", "NETACTIVITE_SNMP_COMMUNITY"
+        )
+        if not isinstance(snmp_community_env, str):
+            raise ConfigError(
+                f"Cible '{target_name}': 'snmp_community_env' doit être du texte."
+            )
 
         target = TargetConfig(
             name=target_name,
@@ -141,7 +224,9 @@ def load_targets(config_path: str | Path = "config/targets.yaml") -> list[Target
             timeout_seconds=timeout_seconds,
             max_latency_ms=max_latency_ms,
             latency_consecutive_checks=latency_consecutive_checks,
-            expected_interfaces=dict(entry.get("expected_interfaces") or {}),
+            expected_interfaces=expected_interfaces,
+            snmp_port=snmp_port,
+            snmp_community_env=snmp_community_env,
         )
 
         if target.name in seen_names:

@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Sequence
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from .alerts import AlertEvent
 from .probes import ProbeResult
@@ -32,8 +33,14 @@ class PostgresStore:
             latency_ms DOUBLE PRECISION CHECK (latency_ms IS NULL OR latency_ms >= 0),
             detail TEXT NOT NULL DEFAULT '',
             http_status SMALLINT CHECK (http_status IS NULL OR http_status BETWEEN 100 AND 599),
-            body_matches_expected BOOLEAN
+            body_matches_expected BOOLEAN,
+            interface_statuses JSONB NOT NULL DEFAULT '{}'::jsonb
         )
+        """,
+        """
+        -- Ajouter la colonne aux bases déjà créées lors de l'étape PostgreSQL précédente.
+        ALTER TABLE netactivite_measurements
+            ADD COLUMN IF NOT EXISTS interface_statuses JSONB NOT NULL DEFAULT '{}'::jsonb
         """,
         """
         -- Les événements d'alerte conservent séparément les déclenchements et rétablissements.
@@ -64,8 +71,8 @@ class PostgresStore:
     _INSERT_MEASUREMENT = """
         INSERT INTO netactivite_measurements (
             target_name, target_type, status, latency_ms, detail,
-            http_status, body_matches_expected
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+            http_status, body_matches_expected, interface_statuses
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
     """
 
     # L'heure de l'alerte provient de l'événement; le reste des valeurs suit le même ordre que la table.
@@ -130,6 +137,8 @@ class PostgresStore:
                                     result.detail,
                                     result.http_status,
                                     result.body_matches_expected,
+                                    # Jsonb garde la table d'interfaces comme objet JSON interrogeable.
+                                    Jsonb(result.interface_statuses),
                                 )
                                 for result in measurements
                             ],
